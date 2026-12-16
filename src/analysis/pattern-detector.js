@@ -158,7 +158,6 @@ export function extractBlunderPatterns(analyses, games) {
         const exposed = exposedPieces(move.afterFen, moverColor);
         if (exposed.length) add('exposed', move, game, 'candidate', 'After the played move, one or more valuable pieces are attacked more times than they are defended.');
       }
-    }
   }
 
   return [...buckets.values()].map(b => ({
