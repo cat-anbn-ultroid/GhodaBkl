@@ -140,10 +140,10 @@ export function extractBlunderPatterns(analyses, games) {
       candidates.push({ move, game });
     }
   }
-  // Keep the initial browser-side motif pass bounded: examine the most costly
-  // mistakes first. The full engine scan remains intact and this cap can be raised later.
+  // Keep the browser responsive on phones and tablets. This is a lightweight
+  // sample of the highest-cost mistakes; it does not limit or alter Stockfish scans.
   candidates.sort((a, b) => Number(b.move.cpl || 0) - Number(a.move.cpl || 0));
-  for (const { move, game } of candidates.slice(0, 1200)) {
+  for (const { move, game } of candidates.slice(0, 80)) {
       const moverColor = move.color;
       if (isForkAfterBestMove(move.beforeFen, move.bestMove, moverColor)) {
         add('fork', move, game, 'probable', 'The engine-preferred move creates a double attack on valuable enemy pieces.');
