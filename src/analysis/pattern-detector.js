@@ -130,11 +130,20 @@ export function extractBlunderPatterns(analyses, games) {
     });
   };
 
+  const gameById = new Map(games.map(g => [g.id, g]));
+  const candidates = [];
   for (const analysis of analyses.values()) {
-    const game = games.find(g => g.id === analysis.gameId);
+    const game = gameById.get(analysis.gameId);
     if (!game) continue;
     for (const move of analysis.moves || []) {
-      if (!move.beforeFen || !['Blunder', 'Mistake', 'Inaccuracy'].includes(move.classification)) continue;
+      if (!move.beforeFen || !['Blunder', 'Mistake'].includes(move.classification)) continue;
+      candidates.push({ move, game });
+    }
+  }
+  // Keep the initial browser-side motif pass bounded: examine the most costly
+  // mistakes first. The full engine scan remains intact and this cap can be raised later.
+  candidates.sort((a, b) => Number(b.move.cpl || 0) - Number(a.move.cpl || 0));
+  for (const { move, game } of candidates.slice(0, 1200)) {
       const moverColor = move.color;
       if (isForkAfterBestMove(move.beforeFen, move.bestMove, moverColor)) {
         add('fork', move, game, 'probable', 'The engine-preferred move creates a double attack on valuable enemy pieces.');
