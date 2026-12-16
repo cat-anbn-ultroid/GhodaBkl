@@ -3,6 +3,8 @@ import { Chess } from 'chess.js';
 const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
 const LABELS = {
   fork: 'Missed fork opportunity',
+  pin: 'Missed pin opportunity',
+  skewer: 'Missed skewer opportunity',
   capture: 'Missed valuable capture',
   check: 'Missed forcing check',
   exposed: 'Piece left exposed'
@@ -35,6 +37,44 @@ function isForkAfterBestMove(beforeFen, bestMove, moverColor) {
     } catch {}
   }
   return targets.length >= 2;
+}
+
+function lineMotifsAfterBestMove(beforeFen, bestMove, moverColor) {
+  const chess = new Chess(beforeFen);
+  const move = parseUci(bestMove);
+  if (!move) return [];
+  try { chess.move(move); } catch { return []; }
+  const moved = chess.get(move.to);
+  if (!moved || moved.color !== moverColor || !['b', 'r', 'q'].includes(moved.type)) return [];
+  const enemy = moverColor === 'w' ? 'b' : 'w';
+  const board = chess.board();
+  const file = 'abcdefgh'.indexOf(move.to[0]);
+  const rank = Number(move.to[1]);
+  const dirs = moved.type === 'b' ? [[1,1],[1,-1],[-1,1],[-1,-1]]
+    : moved.type === 'r' ? [[1,0],[-1,0],[0,1],[0,-1]]
+    : [[1,1],[1,-1],[-1,1],[-1,-1],[1,0],[-1,0],[0,1],[0,-1]];
+  const found = new Set();
+  for (const [df, dr] of dirs) {
+    let f = file + df, r = rank + dr, first = null;
+    while (f >= 0 && f < 8 && r >= 1 && r <= 8) {
+      const p = board[8-r][f];
+      if (p) {
+        if (!first) {
+          if (p.color !== enemy) break;
+          first = p;
+        } else {
+          if (p.color === enemy) {
+            if (first.type !== 'k' && p.type === 'k') found.add('pin');
+            else if (VALUE[first.type] < VALUE[p.type] && ['q','r'].includes(p.type)) found.add('pin');
+            else if (VALUE[first.type] >= 5 && VALUE[first.type] > VALUE[p.type] && VALUE[p.type] >= 3) found.add('skewer');
+          }
+          break;
+        }
+      }
+      f += df; r += dr;
+    }
+  }
+  return [...found];
 }
 
 function isMissedCapture(beforeFen, bestMove, playedUci, moverColor) {
