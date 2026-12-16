@@ -9,7 +9,7 @@ const state = {
   analysisRunning: false, pauseRequested: false, analysisDepth: 8,
   reviewExplore: false, exploreFen: null, selectedSquare: null,
   expandedGame: null, puzzleItems: [], currentPuzzle: 0, puzzleChess: null,
-  uploadedCount: 0
+  uploadedCount: 0, patternCacheKey: '', patternCache: []
 };
 
 const root = document.querySelector('#app');
@@ -249,7 +249,9 @@ function renderBlunders() {
     if(m.classification==='Blunder'||m.classification==='Mistake') losses.push({...m,gameId:r.gameId});
   }
   losses.sort((a,b)=>b.cpl-a.cpl);
-  const patterns=extractBlunderPatterns(all,state.games);
+  const cacheKey=[...all.values()].map(r=>`${r.gameId}:${r.depth}:${r.moves?.length||0}:${r.analysedAt||''}`).join('|');
+  if(state.patternCacheKey!==cacheKey){state.patternCache=extractBlunderPatterns(all,state.games);state.patternCacheKey=cacheKey;}
+  const patterns=state.patternCache;
   const patternCards=patterns.length?patterns.map(p=>`<article class="panel" style="padding:18px"><div class="panel-head"><div><div class="eyebrow">${p.confidence.toUpperCase()} DETECTION</div><h2>${esc(p.label)}</h2></div><span class="status-tag ${p.confidence==='probable'?'ready':'pending'}">${p.confidence}</span></div><div class="metric-grid three"><div><div class="metric-value">${fmt(p.occurrences)}</div><div class="metric-desc">Occurrences</div></div><div><div class="metric-value">${fmt(p.gamesAffected)}</div><div class="metric-desc">Games affected</div></div><div><div class="metric-value">${fmt(p.averageCp)}</div><div class="metric-desc">Average cp loss</div></div></div><p class="muted-small">${esc(p.examples[0]?.detail||'')}</p></article>`).join(''):'<div class="empty-state">No supported tactical signatures found in the saved engine mistakes yet. This does not mean there are no weaknesses; the detector currently covers a limited set of motifs.</div>';
   const evidence=patterns.flatMap(p=>p.examples.map(e=>({...e,pattern:p.label,confidence:p.confidence}))).sort((x,y)=>y.cpl-x.cpl).slice(0,20);
   return `<div class="page-head"><div><div class="eyebrow">RECURRING ERROR PATTERNS</div><h1>Blunder DNA<span class="accent-period">.</span></h1><p class="subhead">Engine-scored mistakes across ${a.games} analysed games. ${state.games.length-a.games} games still need scanning.</p></div><div class="head-actions"><button class="outline-button" data-action="analyze-all">↻ Continue scan</button></div></div>
