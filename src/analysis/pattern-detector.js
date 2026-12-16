@@ -6,7 +6,7 @@ const LABELS = {
   pin: 'Missed pin opportunity',
   skewer: 'Missed skewer opportunity',
   capture: 'Missed valuable capture',
-  check: 'Missed forcing check',
+  check: 'Missed check opportunity',
   exposed: 'Piece left exposed'
 };
 
