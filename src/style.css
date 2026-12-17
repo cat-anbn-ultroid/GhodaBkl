@@ -52,3 +52,5 @@
 .cp-value{font:11px var(--mono);color:#e5b77b}
 @media(max-width:1080px){.error-severity-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){.pattern-grid{grid-template-columns:1fr}.pattern-card{padding:13px}.error-stat-card p{min-height:0}.error-severity-grid{gap:8px}.error-stat-card,.error-coverage-card{padding:12px}.error-stat-card>strong{font-size:24px}.error-stat-card p{font-size:9px}.error-coverage-card>strong{font-size:22px}.error-filter-chip{padding:7px 8px}}
+
+.show-more-errors{display:block;margin:12px auto 0;border:1px solid #456a4c;background:#1c3022;color:#c5ebcd;border-radius:7px;padding:9px 15px;font-size:10px;cursor:pointer}.show-more-errors:hover{background:#284532;border-color:#6d9b74}
