@@ -527,7 +527,7 @@ function renderProgress() {
 
 function bindViewEvents() {
   $$('[data-view]').forEach(el=>el.addEventListener('click',()=>{state.view=el.dataset.view;render();}));
-  $('[data-error-filter]').forEach(el=>el.addEventListener('click',()=>{state.blunderFilter=el.dataset.errorFilter;state.blunderLimit=50;state.view='error-detail';render();}));
+  $$('[data-error-filter]').forEach(el=>el.addEventListener('click',()=>{state.blunderFilter=el.dataset.errorFilter;state.blunderLimit=50;state.view='error-detail';render();}));
   $$('[data-error-more]').forEach(el=>el.addEventListener('click',()=>{state.blunderLimit=(state.blunderLimit||50)+50;render();}));
   $$('[data-action]').forEach(el=>el.addEventListener('click',()=>handleAction(el.dataset.action)));
   $$('[data-game]').forEach(el=>el.addEventListener('click',()=>{state.selectedGame=Number(el.dataset.game);state.ply=Number(el.dataset.ply||0);state.view='review';state.reviewExplore=false;state.exploreFen=null;render();}));
