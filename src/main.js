@@ -276,39 +276,76 @@ function renderErrorDetail() {
     '<p class="footnote">Centipawn loss is the engine evaluation difference, not a direct probability of losing the game. These reports use your saved Stockfish scan; they do not invent explanations when the engine data is missing.</p>';
 }
 
+async function fetchChessComMonth(year,month) {
+  return new Promise((resolve,reject)=>{
+    const callback='__chess360_'+Date.now()+'_'+Math.random().toString(36).slice(2);
+    const script=document.createElement('script');
+    const timer=setTimeout(()=>{cleanup();reject(new Error('Chess.com lookup timed out'));},15000);
+    const cleanup=()=>{clearTimeout(timer);delete window[callback];script.remove();};
+    window[callback]=data=>{cleanup();resolve(data);};
+    script.onerror=()=>{cleanup();reject(new Error('Chess.com archive could not be reached'));};
+    script.src='https://api.chess.com/pub/player/v_weasleyy/games/'+year+'/'+month+'?callback='+callback;
+    document.head.appendChild(script);
+  });
+}
 async function openChessComGame(game) {
   if (!game) return;
-  const popup = window.open('https://www.chess.com/games/archive/v_weasleyy', '_blank');
-  const date = String(game.date||'').split('.');
-  if (date.length !== 3) { toast('Could not identify this game date. Opened your Chess.com archive instead.'); return; }
-  const month = date[0]+'/'+date[1];
+  const parts=String(game.date||'').split('.');
+  if(parts.length!==3){toast('This game has no valid date in its PGN.');return;}
+  const [year,month]=parts;
+  const popup=window.open('about:blank','_blank');
+  if(popup) popup.document.write('<title>Finding Chess.com game…</title><p style="font:16px sans-serif;padding:24px">Finding your exact game on Chess.com…</p>');
   try {
-    const cacheKey='chess360-chesscom-'+month;
+    const cacheKey='chess360-chesscom-'+year+'-'+month;
     let archive;
-    const saved=localStorage.getItem(cacheKey);
-    if(saved) archive=JSON.parse(saved);
+    const cached=localStorage.getItem(cacheKey);
+    if(cached) archive=JSON.parse(cached);
     else {
-      const response=await fetch('https://api.chess.com/pub/player/v_weasleyy/games/'+date[0]+'/'+date[1],{headers:{Accept:'application/json'}});
-      if(!response.ok) throw new Error('Chess.com archive request failed');
-      archive=await response.json();
+      archive=await fetchChessComMonth(year,month);
       localStorage.setItem(cacheKey,JSON.stringify(archive));
     }
     const norm=x=>String(x||'').trim().toLowerCase();
-    const match=(archive.games||[]).find(item=>{
+    const opponent=norm(game.opponent);
+    const me='v_weasleyy';
+    const candidates=(archive.games||[]).filter(item=>{
       const white=norm(item.white?.username),black=norm(item.black?.username);
-      const opponent=white==='v_weasleyy'?black:black==='v_weasleyy'?white:'';
-      const itemDate=new Date((item.end_time||0)*1000).toISOString().slice(0,10).replaceAll('-','.');
-      return opponent===norm(game.opponent)&&itemDate===game.date;
+      const isMyGame=(white===me&&black===opponent)||(black===me&&white===opponent);
+      if(!isMyGame)return false;
+      const stamp=Number(item.end_time||0);
+      if(!stamp)return false;
+      const d=new Date(stamp*1000);
+      const itemDate=[d.getUTCFullYear(),String(d.getUTCMonth()+1).padStart(2,'0'),String(d.getUTCDate()).padStart(2,'0')].join('.');
+      return itemDate===game.date;
     });
-    if(match?.url) {
-      if(popup) popup.location=match.url;
-      else window.location.href=match.url;
-    } else toast('Exact Chess.com game link was not found in the public archive. Opened your archive instead.');
+    const sameRating=candidates.find(item=>{
+      const mySide=norm(item.white?.username)===me?'white':'black';
+      const opponentSide=mySide==='white'?'black':'white';
+      const myRating=mySide==='white'?item.white?.rating:item.black?.rating;
+      const oppRating=opponentSide==='white'?item.white?.rating:item.black?.rating;
+      return (!game.playerRating||Number(myRating)===Number(game.playerRating))&&
+        (!game.opponentRating||Number(oppRating)===Number(game.opponentRating));
+    });
+    let match=sameRating||candidates[0];
+    if(candidates.length>1&&game.moves?.length){
+      const exact=candidates.find(item=>{
+        try{const c=new Chess();c.loadPgn(item.pgn||'',{strict:false});return JSON.stringify(c.history())===JSON.stringify(game.moves);}
+        catch{return false;}
+      });
+      if(exact)match=exact;
+    }
+    if(match?.url){
+      if(popup&&!popup.closed)popup.location.replace(match.url);
+      else window.location.assign(match.url);
+      toast('Opening your exact Chess.com game.');
+    } else {
+      if(popup&&!popup.closed)popup.close();
+      toast(candidates.length?'Found the opponent and date, but could not verify the exact game link.':'No matching Chess.com game found for this opponent and date.');
+    }
   } catch(err) {
-    toast('Could not resolve the exact Chess.com link. Opened your game archive instead.');
+    if(popup&&!popup.closed)popup.close();
+    toast('Chess.com lookup failed: '+err.message+'. Try again in a moment.');
   }
 }
-
 function renderBlunders() {
   const a = aggregateAnalysis();
   if (!a.games) return '<div class="page-head"><div><div class="eyebrow">RECURRING ERROR PATTERNS</div><h1>Blunder DNA<span class="accent-period">.</span></h1><p class="subhead">Find the mistakes that keep costing you points, backed by your actual positions.</p></div></div><section class="panel engine-empty"><div class="engine-orb large">✳</div><div class="eyebrow">NO ENGINE FINDINGS YET</div><h2>Your blunder patterns need a position scan.</h2><p>The uploaded PGNs contain moves and results, but no engine evaluations. Stockfish will score each move, compare your move against the best continuation, and build a recurring error profile.</p><div class="engine-controls"><label>Analysis depth<select id="scan-depth"><option value="7">Quick · depth 7</option><option value="9" selected>Balanced · depth 9</option><option value="12">Deep · depth 12</option></select></label><button class="primary-button" data-action="analyze-all">✳ Start 850-game scan</button></div><div class="fine-print">Runs locally in this browser. A full-archive scan is compute-intensive; keep this tab open. Results are saved locally as each game completes.</div></section>';
