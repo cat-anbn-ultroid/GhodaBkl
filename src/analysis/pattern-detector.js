@@ -6,8 +6,9 @@ const LABELS = {
   pin: 'Missed pin opportunity',
   skewer: 'Missed skewer opportunity',
   capture: 'Missed valuable capture',
-  check: 'Missed check opportunity',
-  exposed: 'Piece left exposed'
+  check: 'Missed forcing check',
+  promotion: 'Missed promotion',
+  exposed: 'Piece left vulnerable'
 };
 
 function parseUci(uci) {
@@ -15,25 +16,32 @@ function parseUci(uci) {
   return { from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] };
 }
 
-function pieceAt(chess, square) { return chess.get(square); }
+function findLegalMove(chess, uci) {
+  const parsed = parseUci(uci);
+  if (!parsed) return null;
+  return chess.moves({ verbose: true }).find(m =>
+    m.from === parsed.from && m.to === parsed.to &&
+    (m.promotion || '') === (parsed.promotion || '')
+  ) || null;
+}
 
 function isForkAfterBestMove(beforeFen, bestMove, moverColor) {
   const chess = new Chess(beforeFen);
   const move = parseUci(bestMove);
   if (!move) return false;
   try { chess.move(move); } catch { return false; }
-  const movedPiece = pieceAt(chess, move.to);
+  const movedPiece = chess.get(move.to);
   if (!movedPiece || movedPiece.color !== moverColor) return false;
   const enemy = moverColor === 'w' ? 'b' : 'w';
   const board = chess.board();
   const targets = [];
   for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
     const p = board[r][c];
-    if (!p || p.color !== enemy || p.type === 'p' && VALUE[p.type] < 1) continue;
+    if (!p || p.color !== enemy || VALUE[p.type] < 3) continue;
     const square = 'abcdefgh'[c] + (8-r);
     try {
       const attackers = chess.attackers(square, moverColor);
-      if (attackers.includes(move.to) && VALUE[p.type] >= 3) targets.push({ square, value: VALUE[p.type] });
+      if (attackers.includes(move.to)) targets.push({ square, value: VALUE[p.type] });
     } catch {}
   }
   return targets.length >= 2;
@@ -77,25 +85,6 @@ function lineMotifsAfterBestMove(beforeFen, bestMove, moverColor) {
   return [...found];
 }
 
-function isMissedCapture(beforeFen, bestMove, playedUci, moverColor) {
-  const chess = new Chess(beforeFen);
-  const best = parseUci(bestMove), played = parseUci(playedUci);
-  if (!best || !played || bestMove === playedUci) return false;
-  const bestLegal = chess.moves({ verbose: true }).find(m => m.from === best.from && m.to === best.to && (m.promotion || '') === (best.promotion || ''));
-  const playedLegal = chess.moves({ verbose: true }).find(m => m.from === played.from && m.to === played.to && (m.promotion || '') === (played.promotion || ''));
-  return !!bestLegal?.captured && !playedLegal?.captured && bestLegal.color === moverColor;
-}
-
-function isMissedCheck(beforeFen, bestMove, playedUci, moverColor) {
-  const chess = new Chess(beforeFen);
-  const best = parseUci(bestMove), played = parseUci(playedUci);
-  if (!best || !played || bestMove === playedUci) return false;
-  const legal = chess.moves({ verbose: true });
-  const b = legal.find(m => m.from === best.from && m.to === best.to && (m.promotion || '') === (best.promotion || ''));
-  const p = legal.find(m => m.from === played.from && m.to === played.to && (m.promotion || '') === (played.promotion || ''));
-  return !!b && !!p && b.color === moverColor && (b.san.includes('+') || b.san.includes('#')) && !p.san.includes('+') && !p.san.includes('#');
-}
-
 function exposedPieces(afterFen, moverColor) {
   const chess = new Chess(afterFen);
   const enemy = moverColor === 'w' ? 'b' : 'w';
@@ -108,60 +97,104 @@ function exposedPieces(afterFen, moverColor) {
     try {
       const attackers = chess.attackers(square, enemy);
       const defenders = chess.attackers(square, moverColor);
-      if (attackers.length > defenders.length) found.push({ square, piece: p.type, value: VALUE[p.type] });
+      if (attackers.length > 0 && attackers.length > defenders.length) {
+        found.push({ square, piece: p.type, value: VALUE[p.type], attackers: attackers.length, defenders: defenders.length });
+      }
     } catch {}
   }
   return found;
 }
 
+function missedPromotion(beforeFen, bestMove, playedUci) {
+  const chess = new Chess(beforeFen);
+  const best = findLegalMove(chess, bestMove);
+  const played = findLegalMove(chess, playedUci);
+  return !!best?.promotion && !played?.promotion;
+}
+
 export function extractBlunderPatterns(analyses, games) {
   const buckets = new Map();
   const add = (key, move, game, confidence, detail) => {
-    if (!buckets.has(key)) buckets.set(key, { key, label: LABELS[key], occurrences: 0, gameIds: new Set(), totalCp: 0, examples: [], confidence });
-    const b = buckets.get(key);
-    b.occurrences++;
-    b.gameIds.add(game.id);
-    b.totalCp += Number(move.cpl || 0);
-    if (b.examples.length < 12) b.examples.push({
+    if (!buckets.has(key)) buckets.set(key, {
+      key, label: LABELS[key], occurrences: 0, gameIds: new Set(), totalCp: 0,
+      examples: [], confidence, byClass: { Blunder: 0, Mistake: 0, Inaccuracy: 0 }
+    });
+    const bucket = buckets.get(key);
+    bucket.occurrences++;
+    bucket.gameIds.add(game.id);
+    bucket.totalCp += Number(move.cpl || 0);
+    if (bucket.byClass[move.classification] !== undefined) bucket.byClass[move.classification]++;
+    if (confidence === 'probable') bucket.confidence = 'probable';
+    if (bucket.examples.length < 12) bucket.examples.push({
       gameId: game.id, opponent: game.opponent || 'Unknown opponent', date: game.date || '',
       ply: move.ply, moveNumber: move.moveNumber, color: move.color,
-      played: move.san, bestSan: move.bestSan || '', cpl: move.cpl, phase: move.phase,
+      played: move.san, bestSan: move.bestSan || '', cpl: move.cpl,
+      phase: move.phase, classification: move.classification,
       beforeFen: move.beforeFen, detail
     });
   };
 
   const gameById = new Map(games.map(g => [g.id, g]));
-  const candidates = [];
+  const candidates = { Blunder: [], Mistake: [], Inaccuracy: [] };
   for (const analysis of analyses.values()) {
     const game = gameById.get(analysis.gameId);
     if (!game) continue;
     for (const move of analysis.moves || []) {
-      if (!move.beforeFen || !['Blunder', 'Mistake'].includes(move.classification)) continue;
-      candidates.push({ move, game });
+      if (!move.beforeFen || !move.bestMove || !candidates[move.classification]) continue;
+      candidates[move.classification].push({ move, game });
     }
   }
-  // Keep the browser responsive on phones and tablets. This is a lightweight
-  // sample of the highest-cost mistakes; it does not limit or alter Stockfish scans.
-  candidates.sort((a, b) => Number(b.move.cpl || 0) - Number(a.move.cpl || 0));
-  for (const { move, game } of candidates.slice(0, 80)) {
-      const moverColor = move.color;
-      if (isForkAfterBestMove(move.beforeFen, move.bestMove, moverColor)) {
-        add('fork', move, game, 'probable', 'The engine-preferred move creates a double attack on valuable enemy pieces.');
-      }
-      if (isMissedCapture(move.beforeFen, move.bestMove, move.uci, moverColor)) {
-        add('capture', move, game, 'probable', 'The engine-preferred move captures a piece; the played move did not.');
-      }
-      if (isMissedCheck(move.beforeFen, move.bestMove, move.uci, moverColor)) {
-        add('check', move, game, 'probable', 'The engine-preferred move gives check; the played move does not.');
-      }
-      if (move.afterFen) {
-        const exposed = exposedPieces(move.afterFen, moverColor);
-        if (exposed.length) add('exposed', move, game, 'candidate', 'After the played move, one or more valuable pieces are attacked more times than they are defended.');
-      }
+
+  // Sample each severity band separately so inaccuracies are not hidden by
+  // the much larger centipawn losses. Full engine classifications remain intact.
+  const sampled = [];
+  for (const classification of ['Blunder', 'Mistake', 'Inaccuracy']) {
+    candidates[classification].sort((a, b) => Number(b.move.cpl || 0) - Number(a.move.cpl || 0));
+    sampled.push(...candidates[classification].slice(0, 75));
   }
 
-  return [...buckets.values()].map(b => ({
-    ...b, gamesAffected: b.gameIds.size, gameIds: [...b.gameIds],
-    averageCp: b.occurrences ? Math.round(b.totalCp / b.occurrences) : 0
+  for (const { move, game } of sampled) {
+    const moverColor = move.color;
+    const bestMove = move.bestMove;
+    const playedMove = move.uci;
+
+    if (isForkAfterBestMove(move.beforeFen, bestMove, moverColor)) {
+      add('fork', move, game, 'probable', 'The engine-preferred move creates a double attack on at least two valuable enemy pieces.');
+    }
+    for (const motif of lineMotifsAfterBestMove(move.beforeFen, bestMove, moverColor)) {
+      add(motif, move, game, 'candidate', motif === 'pin'
+        ? 'The engine-preferred move creates a line attack that can restrict or win a more valuable piece.'
+        : 'The engine-preferred move creates a line attack against a more valuable piece behind a less valuable target.');
+    }
+
+    const before = new Chess(move.beforeFen);
+    const best = findLegalMove(before, bestMove);
+    const played = findLegalMove(before, playedMove);
+    if (best?.captured && !played?.captured) {
+      add('capture', move, game, 'probable', 'The engine-preferred move captures material, while the played move does not.');
+    }
+    if (best && played && (best.san.includes('+') || best.san.includes('#')) && !played.san.includes('+') && !played.san.includes('#')) {
+      add('check', move, game, 'probable', 'The engine-preferred move gives check or mate; the played move gives neither.');
+    }
+    if (missedPromotion(move.beforeFen, bestMove, playedMove)) {
+      add('promotion', move, game, 'probable', 'The engine-preferred move promotes a pawn, while the played move does not.');
+    }
+    if (move.afterFen) {
+      const exposed = exposedPieces(move.afterFen, moverColor);
+      if (exposed.length) {
+        const detail = 'After the played move, ' + exposed.slice(0, 3).map(p =>
+          p.piece.toUpperCase() + ' on ' + p.square + ' is attacked ' + p.attackers + ' time(s) and defended ' + p.defenders + ' time(s)'
+        ).join('; ') + '. This is a tactical vulnerability candidate, not proof of a forced loss.';
+        add('exposed', move, game, 'candidate', detail);
+      }
+    }
+  }
+
+  return [...buckets.values()].map(bucket => ({
+    ...bucket,
+    gamesAffected: bucket.gameIds.size,
+    gameIds: [...bucket.gameIds],
+    averageCp: bucket.occurrences ? Math.round(bucket.totalCp / bucket.occurrences) : 0,
+    examples: bucket.examples.sort((a, b) => b.cpl - a.cpl)
   })).sort((a, b) => (b.gamesAffected * 100 + b.occurrences) - (a.gamesAffected * 100 + a.occurrences));
 }
