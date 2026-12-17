@@ -9,7 +9,7 @@ const state = {
   analysisRunning: false, pauseRequested: false, analysisDepth: 8,
   reviewExplore: false, exploreFen: null, selectedSquare: null,
   expandedGame: null, puzzleItems: [], currentPuzzle: 0, puzzleChess: null,
-  uploadedCount: 0, patternCacheKey: '', patternCache: [], blunderFilter: 'all'
+  uploadedCount: 0, patternCacheKey: '', patternCache: [], blunderFilter: 'all', blunderLimit: 50
 };
 
 const root = document.querySelector('#app');
@@ -309,7 +309,7 @@ function renderBlunders() {
     '<button class="error-filter-chip ' + (filter === key ? 'active' : '') + '" data-error-filter="' + key + '">' +
     label + ' <b>' + fmt(key === 'all' ? errors.length : errorCounts[key]) + '</b></button>'
   ).join('');
-  const errorRows = visibleErrors.slice(0, 50).map(move => {
+  const errorRows = visibleErrors.slice(0, state.blunderLimit || 50).map(move => {
     const game = state.games[move.gameIndex];
     const tags = patternForMove.get(move.gameId + ':' + move.ply) || [];
     return '<tr class="clickable-row" data-game="' + move.gameIndex + '" data-ply="' + move.ply + '"><td>' +
@@ -344,7 +344,8 @@ function renderBlunders() {
     '<section class="panel error-log-panel"><div class="panel-head"><div><div class="eyebrow">MOVE-BY-MOVE EVIDENCE</div><h2>Your error log</h2></div><span class="panel-note">Click any row to open the exact position</span></div><div class="error-filter-row">' +
     filterButtons + '</div><div class="table-scroll"><table class="data-table"><thead><tr><th>GAME</th><th>MOVE</th><th>SEVERITY</th><th>PLAYED / BEST</th><th>PHASE</th><th>DETECTED SIGNAL</th><th>CP LOSS</th></tr></thead><tbody>' +
     (errorRows || '<tr><td colspan="7">No errors in this category yet.</td></tr>') + '</tbody></table></div><div class="table-pagination">Showing ' +
-    Math.min(50, visibleErrors.length) + ' of ' + visibleErrors.length + ' matching moves, sorted by centipawn loss. The figures above include all saved classifications.</div></section>' +
+    Math.min(state.blunderLimit || 50, visibleErrors.length) + ' of ' + visibleErrors.length + ' matching moves, sorted by centipawn loss. The figures above include all saved classifications.</div>' +
+    (visibleErrors.length > (state.blunderLimit || 50) ? '<button class="show-more-errors" data-error-more>Show next 50 moves ↓</button>' : '') + '</section>' +
     '<section class="panel"><div class="panel-head"><div><div class="eyebrow">HIGHEST-COST DECISIONS</div><h2>Moves worth reviewing first</h2></div><span class="panel-note">Largest recorded evaluation drops</span></div><div class="table-scroll"><table class="data-table"><thead><tr><th>OPPONENT</th><th>MOVE</th><th>SEVERITY</th><th>PLAYED</th><th>ENGINE PREFERRED</th><th>CP LOSS</th></tr></thead><tbody>' +
     (topExamples || '<tr><td colspan="6">No large engine swings found in the saved scan.</td></tr>') + '</tbody></table></div></section>' +
     '<div class="footnote">Severity thresholds are this project’s working bands, not universal chess standards: inaccuracy 80–150 cp, mistake 150–300 cp, blunder over 300 cp. Engine loss tells us how much the position changed; a detected motif suggests a possible cause. A missing motif does not make the move harmless.</div>';
@@ -451,7 +452,8 @@ function renderProgress() {
 
 function bindViewEvents() {
   $$('[data-view]').forEach(el=>el.addEventListener('click',()=>{state.view=el.dataset.view;render();}));
-  $$('[data-error-filter]').forEach(el=>el.addEventListener('click',()=>{state.blunderFilter=el.dataset.errorFilter;render();}));
+  $('[data-error-filter]').forEach(el=>el.addEventListener('click',()=>{state.blunderFilter=el.dataset.errorFilter;state.blunderLimit=50;render();}));
+  $('[data-error-more]').forEach(el=>el.addEventListener('click',()=>{state.blunderLimit=(state.blunderLimit||50)+50;render();}));
   $$('[data-action]').forEach(el=>el.addEventListener('click',()=>handleAction(el.dataset.action)));
   $$('[data-game]').forEach(el=>el.addEventListener('click',()=>{state.selectedGame=Number(el.dataset.game);state.ply=Number(el.dataset.ply||0);state.view='review';state.reviewExplore=false;state.exploreFen=null;render();}));
   $$('[data-ply]').forEach(el=>el.addEventListener('click',()=>{state.ply=Number(el.dataset.ply);state.reviewExplore=false;state.exploreFen=null;render();}));
