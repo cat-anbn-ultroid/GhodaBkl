@@ -43,6 +43,7 @@ export function buildChessDNA(analyses, games) {
   const byMoveType = new Map();
   const bySeverity = { Blunder: 0, Mistake: 0, Inaccuracy: 0 };
   const buckets = new Map();
+  const captureCandidates = [];
 
   const ensure = (map, key, title, explanation) => {
     if (!map.has(key)) map.set(key, emptyBucket(key, title, explanation));
@@ -70,21 +71,26 @@ export function buildChessDNA(analyses, games) {
         'Your errors are associated with moves recorded as ' + type.toLowerCase() + ' moves. This describes the move you played, not necessarily the cause.'), item, game);
 
       const reply = moves[i + 1];
-      if (reply && reply.beforeFen === move.afterFen && reply.bestMove) {
-        const capture = safeMove(reply.beforeFen, reply.bestMove);
-        if (capture && capture.captured && ['n', 'b', 'r', 'q'].includes(capture.captured)) {
-          const pieceName = ({q:'queen',r:'rook',b:'bishop',n:'knight'})[capture.captured];
-          const title = 'Allowed an immediate valuable-piece capture';
-          const explanation = 'After ' + move.san + ', the engine\'s best reply ' + (reply.bestSan || reply.bestMove) +
-            ' captures your ' + pieceName + '. This is an engine-line signal, not proof the opponent found it in the game.';
-          add(ensure(buckets, 'allowed-capture', title, explanation), item, game);
-        }
-      }
+      if (reply && reply.beforeFen === move.afterFen && reply.bestMove) captureCandidates.push({ item, game, reply });
 
       if (move.moveType === 'Quiet' && move.classification === 'Blunder') {
         add(ensure(buckets, 'quiet-blunder', 'Quiet moves with major evaluation drops',
           'These are non-capturing, non-checking moves followed by a large engine evaluation loss. Review the opponent\'s forcing reply in each position.'), item, game);
       }
+    }
+  }
+
+  // Reconstruct only the highest-impact candidate positions. Counts above still
+  // include every player's classified error; this cap bounds expensive chess.js work.
+  captureCandidates.sort((a,b) => Number(b.item.cpl||0) - Number(a.item.cpl||0));
+  for (const candidate of captureCandidates.slice(0, 250)) {
+    const { item, game, reply } = candidate;
+    const capture = safeMove(reply.beforeFen, reply.bestMove);
+    if (capture && capture.captured && ['n','b','r','q'].includes(capture.captured)) {
+      const pieceName = ({q:'queen',r:'rook',b:'bishop',n:'knight'})[capture.captured];
+      const explanation = 'After ' + item.san + ', the engine\'s best reply ' + (reply.bestSan || reply.bestMove) +
+        ' captures your ' + pieceName + '. This is an engine-line signal, not proof the opponent found it in the game.';
+      add(ensure(buckets,'allowed-capture','Allowed an immediate valuable-piece capture',explanation),item,game);
     }
   }
 
