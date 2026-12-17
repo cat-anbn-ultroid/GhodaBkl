@@ -1,6 +1,7 @@
 import { Chess } from 'chess.js';
 import './style.css';
 import { extractBlunderPatterns } from './analysis/pattern-detector.js';
+import { buildChessDNA } from './analysis/chess-dna.js';
 
 const state = {
   games: [], summary: null, view: 'overview', selectedGame: 0, ply: 0,
@@ -358,6 +359,7 @@ function renderBlunders() {
   if (!a.games) return '<div class="page-head"><div><div class="eyebrow">RECURRING ERROR PATTERNS</div><h1>Blunder DNA<span class="accent-period">.</span></h1><p class="subhead">Find the mistakes that keep costing you points, backed by your actual positions.</p></div></div><section class="panel engine-empty"><div class="engine-orb large">✳</div><div class="eyebrow">NO ENGINE FINDINGS YET</div><h2>Your blunder patterns need a position scan.</h2><p>The uploaded PGNs contain moves and results, but no engine evaluations. Stockfish will score each move, compare your move against the best continuation, and build a recurring error profile.</p><div class="engine-controls"><label>Analysis depth<select id="scan-depth"><option value="7">Quick · depth 7</option><option value="9" selected>Balanced · depth 9</option><option value="12">Deep · depth 12</option></select></label><button class="primary-button" data-action="analyze-all">✳ Start 850-game scan</button></div><div class="fine-print">Runs locally in this browser. A full-archive scan is compute-intensive; keep this tab open. Results are saved locally as each game completes.</div></section>';
 
   const all = state.analyses;
+  const dna = buildChessDNA(all, state.games);
   const gameIndex = new Map(state.games.map((g, i) => [g.id, i]));
   const errors = [];
   const byPhase = { Opening: 0, Middlegame: 0, Endgame: 0 };
@@ -381,6 +383,30 @@ function renderBlunders() {
     state.patternCacheKey = cacheKey;
   }
   const patterns = state.patternCache;
+  const dnaExamples = pattern => pattern.examples.slice(0, 2).map(ex => {
+    const index = gameIndex.get(ex.gameId);
+    return index === undefined ? '' : '<button class="dna-example" data-game="' + index + '" data-ply="' + Number(ex.ply || 0) + '"><span>' +
+      esc(ex.opponent || 'Opponent') + ' · ' + datePretty(ex.date) + '</span><b>' + esc(ex.played || '') +
+      (ex.bestSan ? ' → ' + esc(ex.bestSan) : '') + '</b><small>' + ex.classification + ' · ' + fmt(ex.cpl) + ' cp loss · move ' + ex.moveNumber + '</small></button>';
+  }).join('');
+  const dnaPriorityCards = dna.priorities.map((p,i) =>
+    '<article class="dna-priority"><div class="dna-priority-index">0' + (i+1) + '</div><div><h3>' + esc(p.title) +
+    '</h3><p class="dna-evidence">' + esc(p.evidence) + '</p><p>' + esc(p.action) + '</p></div></article>'
+  ).join('');
+  const phaseEvidence = dna.phaseRates.filter(p => ['Opening','Middlegame','Endgame'].includes(p.key)).map(p =>
+    '<div class="dna-rate-row"><span>' + esc(p.title) + '</span><b>' + p.ratePer100 + '<small> / 100 moves</small></b></div>'
+  ).join('');
+  const typeEvidence = dna.moveTypeRates.map(p =>
+    '<div class="dna-rate-row"><span>' + esc(p.title) + '</span><b>' + p.occurrences + '</b></div>'
+  ).join('');
+  const capturePattern = dna.tacticalPatterns.find(p => p.key === 'allowed-capture');
+  const dnaSection = '<section class="panel chess-dna-panel"><div class="dna-header"><div><div class="eyebrow">PERSONAL IMPROVEMENT ENGINE</div><h2>Your Chess DNA</h2><p>Evidence from complete Stockfish scans only. This diagnoses recurring patterns; it does not infer thoughts or time pressure that the PGNs do not contain.</p></div><span class="dna-coverage">' + dna.coverage + '%<small>archive coverage</small></span></div>' +
+    '<div class="dna-kpis"><div><b>' + fmt(dna.totalMoves) + '</b><small>Scored moves</small></div><div><b>' + fmt(dna.totalErrors) + '</b><small>Classified errors</small></div><div><b>' + dna.blundersPer100 + '</b><small>Blunders / 100 moves</small></div><div><b>' + dna.averageErrorCp + '</b><small>Avg. error loss · cp</small></div></div>' +
+    '<div class="dna-grid"><div><div class="eyebrow">HIGHEST-PRIORITY FINDINGS</div><div class="dna-priorities">' + (dnaPriorityCards || '<p class="muted-small">More complete scans are needed before a reliable diagnosis can be made.</p>') + '</div></div><div class="dna-breakdown"><div class="eyebrow">ERROR RATE BY PHASE</div>' + (phaseEvidence || '<p class="muted-small">Not enough data.</p>') + '<div class="eyebrow dna-sub-eyebrow">ERRORS BY MOVE TYPE</div>' + (typeEvidence || '<p class="muted-small">Not enough data.</p>') + '</div></div>' +
+    (capturePattern ? '<div class="dna-signal"><div><div class="eyebrow">CONCRETE TACTICAL SIGNAL</div><b>' + esc(capturePattern.title) + '</b><p>' + esc(capturePattern.explanation) + '</p></div><div class="dna-signal-count">' + capturePattern.occurrences + '<small>positions</small></div><div class="dna-signal-examples">' + dnaExamples(capturePattern) + '</div></div>' : '') +
+    '<div class="dna-plan"><div><div class="eyebrow">YOUR TRAINING TARGET</div><h3>600 → 1500 rapid</h3><p>One focused hour daily. Use your own reviewed positions as the syllabus; rating is a long-term outcome, not a promised timeline.</p></div><div class="dna-time"><span><b>25 min</b> Game review</span><span><b>20 min</b> Tactics & calculation</span><span><b>10 min</b> One focused lesson</span><span><b>5 min</b> Recall yesterday’s errors</span></div></div>' +
+    '<p class="footnote">Diagnosis is descriptive and evidence-linked. Phase and move-type concentrations identify where errors cluster, not why they happened. Immediate-capture signals are based on the engine’s best reply after your move.</p></section>';
+
   const errorCounts = { Blunder: a.blunders, Mistake: a.mistakes, Inaccuracy: a.inaccuracies };
   const definitions = {
     Blunder: { range: 'Over 300 cp lost', explain: 'A major evaluation swing. Open the position to see the best move and the continuation that was missed.', tone: 'red' },
@@ -451,6 +477,7 @@ function renderBlunders() {
 
   return '<div class="page-head"><div><div class="eyebrow">RECURRING ERROR PATTERNS</div><h1>Blunder DNA<span class="accent-period">.</span></h1><p class="subhead">Detailed engine findings across ' +
     a.games + ' analysed games. ' + (state.games.length - a.games) + ' games still need scanning.</p></div><div class="head-actions"><button class="outline-button" data-action="analyze-all">↻ Continue scan</button></div></div>' +
+    dnaSection +
     '<div class="error-severity-grid">' + severityCards + '<div class="error-coverage-card"><div class="eyebrow">ENGINE COVERAGE</div><strong>' +
     a.games + '<small> / ' + state.games.length + '</small></strong><p>' + fmt(errors.length) +
     ' classified error moves across ' + fmt(a.moves) + ' scored moves.</p><span>Click a severity card to open its move-by-move evidence.</span></div></div>' +
