@@ -68,6 +68,13 @@ function render() {
           <div class="profile"><div class="avatar">V</div><div><b>${esc(state.summary.player)}</b><small>Personal chess lab</small></div><span class="profile-dots">•••</span></div>
         </div>
       </aside>
+      <nav class="mobile-nav" aria-label="Primary navigation">
+        ${navItem('overview', '◫', 'Home')}
+        ${navItem('games', '▤', 'Games')}
+        ${navItem('blunders', '⌁', 'DNA')}
+        ${navItem('training', '♜', 'Train')}
+        ${navItem('progress', '↗', 'Progress')}
+      </nav>
       <main class="main">
         <header class="topbar"><div class="crumb">PERSONAL ANALYTICS <span>/</span> ${esc(currentTitle().toUpperCase())}</div><div class="top-actions"><div class="archive-chip"><span class="green-dot"></span>${fmt(state.games.length)} GAMES LOADED</div><button class="top-button" data-action="export">↧ <span>Export</span></button><button class="top-button primary" data-action="upload">＋ <span>Import PGN</span></button></div></header>
         <section class="content">${renderView()}</section>
