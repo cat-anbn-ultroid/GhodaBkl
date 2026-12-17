@@ -9,7 +9,7 @@ const state = {
   analysisRunning: false, pauseRequested: false, analysisDepth: 8,
   reviewExplore: false, exploreFen: null, selectedSquare: null,
   expandedGame: null, puzzleItems: [], currentPuzzle: 0, puzzleChess: null,
-  uploadedCount: 0, patternCacheKey: '', patternCache: [], blunderFilter: 'all', blunderLimit: 50
+  uploadedCount: 0, patternCacheKey: '', patternCache: [], blunderFilter: 'all', blunderLimit: 50, reviewedGameIds: new Set(JSON.parse(localStorage.getItem('chess360-reviewed-games') || '[]'))
 };
 
 const root = document.querySelector('#app');
@@ -83,7 +83,7 @@ function navItem(id, icon, label, count) {
   return `<button class="nav-item ${state.view === id ? 'active' : ''}" data-view="${id}"><span class="nav-icon">${icon}</span><span>${label}</span>${count ? `<em>${count}</em>` : ''}</button>`;
 }
 function currentTitle() {
-  return ({ overview: 'Overview', games: 'My games', review: 'Game review', blunders: 'Blunder DNA', openings: 'Opening lab', phases: 'Game phases', opponents: 'Opponent lab', coach: 'AI chess coach', training: 'Training center', progress: 'Progress tracker' })[state.view] || 'Overview';
+  return ({ overview: 'Overview', games: 'My games', review: 'Game review', 'error-detail': 'Error analysis', blunders: 'Blunder DNA', openings: 'Opening lab', phases: 'Game phases', opponents: 'Opponent lab', coach: 'AI chess coach', training: 'Training center', progress: 'Progress tracker' })[state.view] || 'Overview';
 }
 
 function getSortedGames() {
@@ -101,6 +101,7 @@ function renderView() {
     case 'games': return renderGames();
     case 'review': return renderReview();
     case 'blunders': return renderBlunders();
+    case 'error-detail': return renderErrorDetail();
     case 'openings': return renderOpenings();
     case 'phases': return renderPhases();
     case 'opponents': return renderOpponents();
@@ -196,12 +197,13 @@ function positionAt(game, ply) {
 }
 function renderReview() {
   const g=state.games[state.selectedGame] || state.games[0];
+  if (g && !state.reviewedGameIds.has(g.id)) { state.reviewedGameIds.add(g.id); localStorage.setItem('chess360-reviewed-games', JSON.stringify([...state.reviewedGameIds])); }
   if(!g) return '<div class="empty-state">No games loaded.</div>';
   const history=getGameHistory(g); const live=positionAt(g,state.ply); const boardChess=state.reviewExplore && state.exploreFen ? new Chess(state.exploreFen) : live;
   const a=state.analyses.get(g.id); const move=history[state.ply-1];
   const moveList=history.map((m,i)=>`<button class="move-chip ${i+1===state.ply?'active':''}" data-ply="${i+1}"><small>${Math.floor(i/2)+1}${i%2===0?'.':''}</small>${esc(m.san)}</button>`).join('');
   const classification = a?.moves?.[state.ply-1];
-  return `<div class="page-head compact-head"><div><div class="eyebrow">MOVE-BY-MOVE INSPECTION</div><h1>Game review<span class="accent-period">.</span></h1><p class="subhead">${datePretty(g.date)} · ${esc(g.opponent)} · ${g.playerColor==='white'?'You played White':'You played Black'}</p></div><div class="head-actions"><button class="outline-button" data-action="analyze-current">✳ Analyse this game</button></div></div>
+  return `<div class="page-head compact-head"><div><div class="eyebrow">MOVE-BY-MOVE INSPECTION</div><h1>Game review<span class="accent-period">.</span></h1><p class="subhead">${datePretty(g.date)} · ${esc(g.opponent)} · ${g.playerColor==='white'?'You played White':'You played Black'} · <span class="reviewed-mark">✓ Review remembered</span></p></div><div class="head-actions"><button class="outline-button" data-action="open-chesscom">↗ Open on Chess.com</button><button class="outline-button" data-action="analyze-current">✳ Analyse this game</button></div></div>
     <div class="review-layout"><section class="panel board-panel"><div class="board-topline"><div><b>${esc(state.summary.player)}</b><span class="rating-mini">${g.playerRating ?? '—'}</span><span class="vs">vs</span><b>${esc(g.opponent)}</b><span class="rating-mini">${g.opponentRating ?? '—'}</span></div><span class="result-pill ${g.outcome==='win'?'win':g.outcome==='loss'?'loss':'draw'}">${resultLabel[g.outcome]}</span></div>
       ${renderBoard(boardChess, state.reviewExplore)}
       <div class="board-controls"><button data-action="first-ply" title="First move">|◀</button><button data-action="prev-ply" title="Previous move">◀</button><span class="ply-label">${state.ply===0?'Start position':`Ply ${state.ply} / ${history.length}`}</span><button data-action="next-ply" title="Next move">▶</button><button data-action="last-ply" title="Last move">▶|</button></div>
@@ -234,6 +236,79 @@ function aggregateAnalysis() {
   const arr=[...state.analyses.values()];
   return { games:arr.length, moves:arr.reduce((s,a)=>s+(a.moves?.length||0),0), blunders:arr.reduce((s,a)=>s+(a.moves||[]).filter(m=>m.classification==='Blunder').length,0), mistakes:arr.reduce((s,a)=>s+(a.moves||[]).filter(m=>m.classification==='Mistake').length,0), inaccuracies:arr.reduce((s,a)=>s+(a.moves||[]).filter(m=>m.classification==='Inaccuracy').length,0), accuracy:arr.length?arr.reduce((s,a)=>s+(a.qualityScore||0),0)/arr.length:null };
 }
+function renderErrorDetail() {
+  const kind = ['Blunder','Mistake','Inaccuracy'].includes(state.blunderFilter) ? state.blunderFilter : 'Blunder';
+  const all = [];
+  const indexById = new Map(state.games.map((g,i)=>[g.id,i]));
+  for (const record of state.analyses.values()) {
+    const gi=indexById.get(record.gameId);
+    if (gi===undefined) continue;
+    for (const m of record.moves||[]) if(m.classification===kind) all.push({...m,gameId:record.gameId,gameIndex:gi});
+  }
+  all.sort((a,b)=>Number(b.cpl||0)-Number(a.cpl||0));
+  const n=all.length, avg=n?Math.round(all.reduce((v,m)=>v+Number(m.cpl||0),0)/n):0;
+  const max=n?Math.max(...all.map(m=>Number(m.cpl||0))):0;
+  const phases={Opening:0,Middlegame:0,Endgame:0};
+  const byLoss={'80–149 cp':0,'150–299 cp':0,'300–499 cp':0,'500+ cp':0};
+  for(const m of all){
+    if(phases[m.phase]!==undefined)phases[m.phase]++;
+    const cp=Number(m.cpl||0);
+    if(cp<150)byLoss['80–149 cp']++;
+    else if(cp<300)byLoss['150–299 cp']++;
+    else if(cp<500)byLoss['300–499 cp']++;
+    else byLoss['500+ cp']++;
+  }
+  const reviewed=all.filter(m=>state.reviewedGameIds.has(m.gameId)).length;
+  const definition={
+    Blunder:{range:'More than 300 centipawns lost',meaning:'A major swing in the position. The engine found a substantially stronger continuation than the move played. Prioritise these first, especially when the position changed from equal or favourable to clearly worse.',focus:'Reconstruct the position before moving. Identify checks, captures and threats for both sides; then compare your move with the engine’s best continuation.'},
+    Mistake:{range:'150–300 centipawns lost',meaning:'A meaningful deterioration. The move may overlook a tactical reply, allow an opponent threat, or surrender material or positional control.',focus:'Before committing, list your opponent’s forcing replies. Check loose pieces, king safety and whether your intended move leaves something undefended.'},
+    Inaccuracy:{range:'80–150 centipawns lost',meaning:'A smaller but measurable concession. One inaccuracy may not decide the game, but repeated small losses can steadily give away the advantage.',focus:'Compare candidate moves and improve piece activity, development, pawn structure and king safety. Look for a more active move without creating weaknesses.'}
+  }[kind];
+  const rows=all.slice(0,state.blunderLimit||50).map(m=>{
+    const g=state.games[m.gameIndex], seen=state.reviewedGameIds.has(m.gameId);
+    return '<tr class="clickable-row" data-game="'+m.gameIndex+'" data-ply="'+Number(m.ply||0)+'"><td>'+datePretty(g?.date)+'<small class="table-subline">'+esc(g?.opponent||'Unknown')+'</small></td><td>'+m.moveNumber+(m.color==='w'?'.':'…')+'</td><td><b>'+esc(m.san||'—')+'</b><small class="table-subline">Engine: '+esc(m.bestSan||'not recorded')+'</small></td><td>'+esc(m.phase||'—')+'</td><td><strong class="cp-value">'+fmt(m.cpl)+'</strong></td><td>'+(seen?'<span class="reviewed-mark">✓ Reviewed</span>':'<span class="muted-small">Not reviewed</span>')+'</td></tr>';
+  }).join('');
+  return '<div class="page-head"><div><div class="eyebrow">360° ERROR REPORT</div><h1>'+kind+' analysis<span class="accent-period">.</span></h1><p class="subhead">Every saved '+kind.toLowerCase()+' in your '+state.games.length+'-game archive, ranked by centipawn loss.</p></div><div class="head-actions"><button class="outline-button" data-view="blunders">← Back to Blunder DNA</button></div></div>'+
+    '<section class="panel severity-explainer"><div class="eyebrow">WHAT THIS SEVERITY MEANS</div><h2>'+definition.range+'</h2><p>'+definition.meaning+'</p><div class="severity-focus"><b>360° improvement focus</b><p>'+definition.focus+'</p></div></section>'+
+    '<div class="metric-grid four">'+metricCard('TOTAL '+kind.toUpperCase(),fmt(n),'Saved engine classifications','⌁','red')+metricCard('AVERAGE LOSS',avg+' cp','Mean centipawn loss','↘','orange')+metricCard('LARGEST LOSS',max+' cp','Most costly recorded move','!','gold')+metricCard('REVIEWED GAMES',reviewed,'Matching errors in games already opened','✓','green')+'</div>'+
+    '<div class="dashboard-grid"><section class="panel"><div class="panel-head"><div><div class="eyebrow">MAGNITUDE DISTRIBUTION</div><h2>How severe were the swings?</h2></div></div>'+barList(byLoss)+'</section><section class="panel"><div class="panel-head"><div><div class="eyebrow">WHERE IT HAPPENS</div><h2>Phase breakdown</h2></div></div>'+barList(phases)+'</section></div>'+
+    '<section class="panel"><div class="panel-head"><div><div class="eyebrow">MOVE-BY-MOVE CASE FILES</div><h2>Open a position to review it</h2></div><span class="panel-note">Tap any row · '+fmt(n)+' total</span></div><div class="table-scroll"><table class="data-table"><thead><tr><th>GAME</th><th>MOVE</th><th>PLAYED / BEST</th><th>PHASE</th><th>CP LOSS</th><th>REVIEW STATUS</th></tr></thead><tbody>'+(rows||'<tr><td colspan="6">No saved moves in this severity band yet.</td></tr>')+'</tbody></table></div><div class="table-pagination">Showing '+Math.min(state.blunderLimit||50,n)+' of '+n+' moves.</div>'+(n>(state.blunderLimit||50)?'<button class="show-more-errors" data-error-more>Show next 50 moves ↓</button>':'')+'</section>'+
+    '<p class="footnote">Centipawn loss is the engine evaluation difference, not a direct probability of losing the game. These reports use your saved Stockfish scan; they do not invent explanations when the engine data is missing.</p>';
+}
+
+async function openChessComGame(game) {
+  if (!game) return;
+  const popup = window.open('https://www.chess.com/games/archive/v_weasleyy', '_blank');
+  const date = String(game.date||'').split('.');
+  if (date.length !== 3) { toast('Could not identify this game date. Opened your Chess.com archive instead.'); return; }
+  const month = date[0]+'/'+date[1];
+  try {
+    const cacheKey='chess360-chesscom-'+month;
+    let archive;
+    const saved=localStorage.getItem(cacheKey);
+    if(saved) archive=JSON.parse(saved);
+    else {
+      const response=await fetch('https://api.chess.com/pub/player/v_weasleyy/games/'+date[0]+'/'+date[1],{headers:{Accept:'application/json'}});
+      if(!response.ok) throw new Error('Chess.com archive request failed');
+      archive=await response.json();
+      localStorage.setItem(cacheKey,JSON.stringify(archive));
+    }
+    const norm=x=>String(x||'').trim().toLowerCase();
+    const match=(archive.games||[]).find(item=>{
+      const white=norm(item.white?.username),black=norm(item.black?.username);
+      const opponent=white==='v_weasleyy'?black:black==='v_weasleyy'?white:'';
+      const itemDate=new Date((item.end_time||0)*1000).toISOString().slice(0,10).replaceAll('-','.');
+      return opponent===norm(game.opponent)&&itemDate===game.date;
+    });
+    if(match?.url) {
+      if(popup) popup.location=match.url;
+      else window.location.href=match.url;
+    } else toast('Exact Chess.com game link was not found in the public archive. Opened your archive instead.');
+  } catch(err) {
+    toast('Could not resolve the exact Chess.com link. Opened your game archive instead.');
+  }
+}
+
 function renderBlunders() {
   const a = aggregateAnalysis();
   if (!a.games) return '<div class="page-head"><div><div class="eyebrow">RECURRING ERROR PATTERNS</div><h1>Blunder DNA<span class="accent-period">.</span></h1><p class="subhead">Find the mistakes that keep costing you points, backed by your actual positions.</p></div></div><section class="panel engine-empty"><div class="engine-orb large">✳</div><div class="eyebrow">NO ENGINE FINDINGS YET</div><h2>Your blunder patterns need a position scan.</h2><p>The uploaded PGNs contain moves and results, but no engine evaluations. Stockfish will score each move, compare your move against the best continuation, and build a recurring error profile.</p><div class="engine-controls"><label>Analysis depth<select id="scan-depth"><option value="7">Quick · depth 7</option><option value="9" selected>Balanced · depth 9</option><option value="12">Deep · depth 12</option></select></label><button class="primary-button" data-action="analyze-all">✳ Start 850-game scan</button></div><div class="fine-print">Runs locally in this browser. A full-archive scan is compute-intensive; keep this tab open. Results are saved locally as each game completes.</div></section>';
@@ -452,7 +527,7 @@ function renderProgress() {
 
 function bindViewEvents() {
   $$('[data-view]').forEach(el=>el.addEventListener('click',()=>{state.view=el.dataset.view;render();}));
-  $$('[data-error-filter]').forEach(el=>el.addEventListener('click',()=>{state.blunderFilter=el.dataset.errorFilter;state.blunderLimit=50;render();}));
+  $('[data-error-filter]').forEach(el=>el.addEventListener('click',()=>{state.blunderFilter=el.dataset.errorFilter;state.blunderLimit=50;state.view='error-detail';render();}));
   $$('[data-error-more]').forEach(el=>el.addEventListener('click',()=>{state.blunderLimit=(state.blunderLimit||50)+50;render();}));
   $$('[data-action]').forEach(el=>el.addEventListener('click',()=>handleAction(el.dataset.action)));
   $$('[data-game]').forEach(el=>el.addEventListener('click',()=>{state.selectedGame=Number(el.dataset.game);state.ply=Number(el.dataset.ply||0);state.view='review';state.reviewExplore=false;state.exploreFen=null;render();}));
@@ -474,6 +549,7 @@ async function handleAction(action) {
   if(action==='export'){downloadCSV();return;}
   if(action==='download-pgn'){downloadFile('/data/850-games.pgn','850-games.pgn');return;}
   if(action==='clear-opening'){state.openingFilter=null;render();return;}
+  if(action==='open-chesscom'){openChessComGame(state.games[state.selectedGame]);return;}
   if(action==='analyze-current'){await analyzeCurrentGame();return;}
   if(action==='analyze-all'){await analyzeAllGames();return;}
   if(action==='first-ply'){state.ply=0;state.reviewExplore=false;state.exploreFen=null;render();return;}
