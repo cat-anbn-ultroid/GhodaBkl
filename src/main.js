@@ -9,7 +9,7 @@ const state = {
   analysisRunning: false, pauseRequested: false, analysisDepth: 8,
   reviewExplore: false, exploreFen: null, selectedSquare: null,
   expandedGame: null, puzzleItems: [], currentPuzzle: 0, puzzleChess: null,
-  uploadedCount: 0, patternCacheKey: '', patternCache: []
+  uploadedCount: 0, patternCacheKey: '', patternCache: [], blunderFilter: 'all'
 };
 
 const root = document.querySelector('#app');
@@ -235,32 +235,119 @@ function aggregateAnalysis() {
   return { games:arr.length, moves:arr.reduce((s,a)=>s+(a.moves?.length||0),0), blunders:arr.reduce((s,a)=>s+(a.moves||[]).filter(m=>m.classification==='Blunder').length,0), mistakes:arr.reduce((s,a)=>s+(a.moves||[]).filter(m=>m.classification==='Mistake').length,0), inaccuracies:arr.reduce((s,a)=>s+(a.moves||[]).filter(m=>m.classification==='Inaccuracy').length,0), accuracy:arr.length?arr.reduce((s,a)=>s+(a.qualityScore||0),0)/arr.length:null };
 }
 function renderBlunders() {
-  const a=aggregateAnalysis();
-  if(!a.games) return `<div class="page-head"><div><div class="eyebrow">RECURRING ERROR PATTERNS</div><h1>Blunder DNA<span class="accent-period">.</span></h1><p class="subhead">Find the mistakes that keep costing you points, backed by your actual positions.</p></div></div><section class="panel engine-empty"><div class="engine-orb large">✳</div><div class="eyebrow">NO ENGINE FINDINGS YET</div><h2>Your blunder patterns need a position scan.</h2><p>The uploaded PGNs contain moves and results, but no engine evaluations. Stockfish will score each move, compare your move against the best continuation, and build a recurring error profile.</p><div class="engine-controls"><label>Analysis depth<select id="scan-depth"><option value="7">Quick · depth 7</option><option value="9" selected>Balanced · depth 9</option><option value="12">Deep · depth 12</option></select></label><button class="primary-button" data-action="analyze-all">✳ Start 850-game scan</button></div><div class="fine-print">Runs locally in this browser. A full-archive scan is compute-intensive; keep this tab open. Results are saved locally as each game completes.</div></section>`;
-  const all=state.analyses;
-  const counts={Blunder:0,Mistake:0,Inaccuracy:0,Excellent:0,Best:0,Good:0};
-  const byPhase={Opening:0,Middlegame:0,Endgame:0};
-  const types={Quiet:0,Capture:0,Check:0};
-  const losses=[];
-  for(const r of all.values()) for(const m of r.moves||[]) {
-    counts[m.classification]=(counts[m.classification]||0)+1;
-    byPhase[m.phase]=(byPhase[m.phase]||0)+(['Blunder','Mistake','Inaccuracy'].includes(m.classification)?1:0);
-    types[m.moveType]=(types[m.moveType]||0)+(['Blunder','Mistake','Inaccuracy'].includes(m.classification)?1:0);
-    if(m.classification==='Blunder'||m.classification==='Mistake') losses.push({...m,gameId:r.gameId});
+  const a = aggregateAnalysis();
+  if (!a.games) return '<div class="page-head"><div><div class="eyebrow">RECURRING ERROR PATTERNS</div><h1>Blunder DNA<span class="accent-period">.</span></h1><p class="subhead">Find the mistakes that keep costing you points, backed by your actual positions.</p></div></div><section class="panel engine-empty"><div class="engine-orb large">✳</div><div class="eyebrow">NO ENGINE FINDINGS YET</div><h2>Your blunder patterns need a position scan.</h2><p>The uploaded PGNs contain moves and results, but no engine evaluations. Stockfish will score each move, compare your move against the best continuation, and build a recurring error profile.</p><div class="engine-controls"><label>Analysis depth<select id="scan-depth"><option value="7">Quick · depth 7</option><option value="9" selected>Balanced · depth 9</option><option value="12">Deep · depth 12</option></select></label><button class="primary-button" data-action="analyze-all">✳ Start 850-game scan</button></div><div class="fine-print">Runs locally in this browser. A full-archive scan is compute-intensive; keep this tab open. Results are saved locally as each game completes.</div></section>';
+
+  const all = state.analyses;
+  const gameIndex = new Map(state.games.map((g, i) => [g.id, i]));
+  const errors = [];
+  const byPhase = { Opening: 0, Middlegame: 0, Endgame: 0 };
+  const types = { Quiet: 0, Capture: 0, Check: 0 };
+  for (const analysis of all.values()) {
+    const index = gameIndex.get(analysis.gameId);
+    if (index === undefined) continue;
+    for (const move of analysis.moves || []) {
+      if (!['Blunder', 'Mistake', 'Inaccuracy'].includes(move.classification)) continue;
+      errors.push({ ...move, gameId: analysis.gameId, gameIndex: index });
+      if (byPhase[move.phase] !== undefined) byPhase[move.phase]++;
+      if (types[move.moveType] !== undefined) types[move.moveType]++;
+      else types[move.moveType] = 1;
+    }
   }
-  losses.sort((a,b)=>b.cpl-a.cpl);
-  const cacheKey=[...all.values()].map(r=>`${r.gameId}:${r.depth}:${r.moves?.length||0}:${r.analysedAt||''}`).join('|');
-  if(state.patternCacheKey!==cacheKey){state.patternCache=extractBlunderPatterns(all,state.games);state.patternCacheKey=cacheKey;}
-  const patterns=state.patternCache;
-  const patternCards=patterns.length?patterns.map(p=>`<article class="panel" style="padding:18px"><div class="panel-head"><div><div class="eyebrow">${p.confidence.toUpperCase()} DETECTION</div><h2>${esc(p.label)}</h2></div><span class="status-tag ${p.confidence==='probable'?'ready':'pending'}">${p.confidence}</span></div><div class="metric-grid three"><div><div class="metric-value">${fmt(p.occurrences)}</div><div class="metric-desc">Occurrences</div></div><div><div class="metric-value">${fmt(p.gamesAffected)}</div><div class="metric-desc">Games affected</div></div><div><div class="metric-value">${fmt(p.averageCp)}</div><div class="metric-desc">Average cp loss</div></div></div><p class="muted-small">${esc(p.examples[0]?.detail||'')}</p></article>`).join(''):'<div class="empty-state">No supported tactical signatures found in the saved engine mistakes yet. This does not mean there are no weaknesses; the detector currently covers a limited set of motifs.</div>';
-  const evidence=patterns.flatMap(p=>p.examples.map(e=>({...e,pattern:p.label,confidence:p.confidence}))).sort((x,y)=>y.cpl-x.cpl).slice(0,20);
-  return `<div class="page-head"><div><div class="eyebrow">RECURRING ERROR PATTERNS</div><h1>Blunder DNA<span class="accent-period">.</span></h1><p class="subhead">Engine-scored mistakes across ${a.games} analysed games. ${state.games.length-a.games} games still need scanning.</p></div><div class="head-actions"><button class="outline-button" data-action="analyze-all">↻ Continue scan</button></div></div>
-    <div class="metric-grid four">${metricCard('BLUNDERS',fmt(a.blunders),'Custom threshold: over 300 cp','!','red')}${metricCard('MISTAKES',fmt(a.mistakes),'150–300 cp loss','⌁','orange')}${metricCard('INACCURACIES',fmt(a.inaccuracies),'80–150 cp loss','△','gold')}${metricCard('ANALYSED GAMES',`${a.games}/${state.games.length}`,'Saved locally in this browser','✳','green')}</div>
-    <div class="panel"><div class="panel-head"><div><div class="eyebrow">REPEATED WEAKNESSES</div><h2>Patterns detected in your games</h2></div><span class="panel-note">${patterns.length} pattern categories</span></div><div class="dashboard-grid">${patternCards}</div><p class="footnote">Forks, missed captures and missed checks are detected by comparing the engine-preferred move with the played move. Exposed-piece findings are heuristic candidates, not proof that the piece was lost. Counts are pattern signals, not independent proof of a psychological weakness.</p></div>
-    <div class="dashboard-grid"><section class="panel"><div class="panel-head"><div><div class="eyebrow">ERRORS BY GAME PHASE</div><h2>Where the mistakes happen</h2></div></div>${barList(byPhase)}</section><section class="panel"><div class="panel-head"><div><div class="eyebrow">ERROR MOVE TYPE</div><h2>How the move was played</h2></div></div>${barList(types)}</section></div>
-    <section class="panel"><div class="panel-head"><div><div class="eyebrow">PATTERN EVIDENCE</div><h2>Examples from your games</h2></div><span class="panel-note">Select a row to open the exact move</span></div><div class="table-scroll"><table class="data-table"><thead><tr><th>GAME</th><th>MOVE</th><th>PATTERN</th><th>PLAYED</th><th>BEST MOVE</th><th>CP LOSS</th></tr></thead><tbody>${evidence.map(m=>`<tr class="clickable-row" data-game="${m.gameId-1}" data-ply="${m.ply}"><td>${esc(m.opponent)}</td><td>${m.moveNumber}${m.color==='w'?'.':'…'}</td><td>${esc(m.pattern)} <small>(${m.confidence})</small></td><td>${esc(m.played)}</td><td>${esc(m.bestSan||'—')}</td><td>${fmt(m.cpl)}</td></tr>`).join('')||'<tr><td colspan="6">No pattern examples available yet.</td></tr>'}</tbody></table></div></section>
-    <section class="panel"><div class="panel-head"><div><div class="eyebrow">HIGHEST-COST DECISIONS</div><h2>Biggest engine swings</h2></div><span class="panel-note">Sorted by estimated centipawn loss</span></div><div class="table-scroll"><table class="data-table"><thead><tr><th>GAME</th><th>MOVE</th><th>PLAYED</th><th>ENGINE PREFERRED</th><th>PHASE</th><th>CP LOSS</th></tr></thead><tbody>${losses.slice(0,15).map(m=>{const g=state.games[m.gameId-1];return `<tr class="clickable-row" data-game="${m.gameId-1}" data-ply="${m.ply}"><td>${esc(g?.opponent||'—')}</td><td>${m.moveNumber}${m.color==='w'?'.':'…'}</td><td>${esc(m.san)}</td><td>${esc(m.bestSan||'—')}</td><td>${m.phase}</td><td><span class="result-pill ${m.cpl>300?'loss':'draw'}">${m.cpl}</span></td></tr>`}).join('')||'<tr><td colspan="6">No large engine swings found in the saved scan.</td></tr>'}</tbody></table></div></section>
-    <div class="footnote">These initial detectors cover a limited set of tactical signals. They do not yet certify pins, skewers, discovered attacks or strategic concepts. Pattern confidence and evidence are shown explicitly to avoid presenting heuristics as facts.</div>`;
+  errors.sort((x, y) => Number(y.cpl || 0) - Number(x.cpl || 0));
+
+  const cacheKey = [...all.values()].map(r => r.gameId + ':' + r.depth + ':' + (r.moves?.length || 0) + ':' + (r.analysedAt || '')).join('|');
+  if (state.patternCacheKey !== cacheKey) {
+    state.patternCache = extractBlunderPatterns(all, state.games);
+    state.patternCacheKey = cacheKey;
+  }
+  const patterns = state.patternCache;
+  const errorCounts = { Blunder: a.blunders, Mistake: a.mistakes, Inaccuracy: a.inaccuracies };
+  const definitions = {
+    Blunder: { range: 'Over 300 cp lost', explain: 'A major evaluation swing. Open the position to see the best move and the continuation that was missed.', tone: 'red' },
+    Mistake: { range: '150–300 cp lost', explain: 'A significant loss of evaluation. Check whether the move missed a tactic, allowed a threat or weakened a piece.', tone: 'orange' },
+    Inaccuracy: { range: '80–150 cp lost', explain: 'A smaller but measurable concession. These often deserve review because repeated inaccuracies can accumulate.', tone: 'gold' }
+  };
+  const severityCards = ['Blunder', 'Mistake', 'Inaccuracy'].map(key => {
+    const d = definitions[key], active = state.blunderFilter === key ? ' active' : '';
+    return '<button class="error-stat-card ' + d.tone + active + '" data-error-filter="' + key + '"><span class="error-stat-top">' + key + '<span>↗</span></span><strong>' + fmt(errorCounts[key]) + '</strong><small>' + d.range + '</small><p>' + d.explain + '</p><em>Click to inspect positions</em></button>';
+  }).join('');
+
+  const patternForMove = new Map();
+  for (const pattern of patterns) for (const example of pattern.examples) {
+    const key = example.gameId + ':' + example.ply;
+    if (!patternForMove.has(key)) patternForMove.set(key, []);
+    patternForMove.get(key).push(pattern.label);
+  }
+  const patternCards = patterns.length ? patterns.map(pattern => {
+    const samples = pattern.examples.slice(0, 3).map(example => {
+      const index = gameIndex.get(example.gameId);
+      if (index === undefined) return '';
+      return '<button class="pattern-example" data-game="' + index + '" data-ply="' + Number(example.ply || 0) + '"><span>' +
+        esc(example.opponent) + ' · ' + datePretty(example.date) + '</span><b>' + esc(example.played) +
+        (example.bestSan ? ' <i>→ ' + esc(example.bestSan) + '</i>' : '') + '</b><small>' +
+        example.classification + ' · ' + fmt(example.cpl) + ' cp · move ' + example.moveNumber + '</small></button>';
+    }).join('');
+    const byClass = ['Blunder', 'Mistake', 'Inaccuracy'].filter(k => pattern.byClass?.[k]).map(k =>
+      '<span class="pattern-class-count">' + k + ' <b>' + fmt(pattern.byClass[k]) + '</b></span>'
+    ).join('');
+    return '<article class="pattern-card"><div class="pattern-card-head"><div><div class="eyebrow">' +
+      pattern.confidence.toUpperCase() + ' DETECTION</div><h3>' + esc(pattern.label) +
+      '</h3></div><span class="status-tag ' + (pattern.confidence === 'probable' ? 'ready' : 'pending') + '">' +
+      pattern.confidence + '</span></div><div class="pattern-metrics"><div><b>' + fmt(pattern.occurrences) +
+      '</b><small>Signals found</small></div><div><b>' + fmt(pattern.gamesAffected) +
+      '</b><small>Games affected</small></div><div><b>' + fmt(pattern.averageCp) +
+      '</b><small>Avg. cp loss</small></div></div><div class="pattern-class-breakdown">' + byClass +
+      '</div><p class="pattern-detail">' + esc(pattern.examples[0]?.detail || 'Engine-backed candidate pattern.') +
+      '</p><div class="pattern-examples-label">CLICK AN EXAMPLE TO OPEN THE POSITION</div>' +
+      (samples || '<p class="muted-small">No saved example position for this signal.</p>') + '</article>';
+  }).join('') : '<div class="empty-state">No supported tactical signatures found in the sampled engine errors. The error log below still includes every saved blunder, mistake and inaccuracy.</div>';
+
+  const filter = state.blunderFilter || 'all';
+  const visibleErrors = filter === 'all' ? errors : errors.filter(m => m.classification === filter);
+  const filterButtons = [['all', 'All errors'], ['Blunder', 'Blunders'], ['Mistake', 'Mistakes'], ['Inaccuracy', 'Inaccuracies']].map(([key, label]) =>
+    '<button class="error-filter-chip ' + (filter === key ? 'active' : '') + '" data-error-filter="' + key + '">' +
+    label + ' <b>' + fmt(key === 'all' ? errors.length : errorCounts[key]) + '</b></button>'
+  ).join('');
+  const errorRows = visibleErrors.slice(0, 50).map(move => {
+    const game = state.games[move.gameIndex];
+    const tags = patternForMove.get(move.gameId + ':' + move.ply) || [];
+    return '<tr class="clickable-row" data-game="' + move.gameIndex + '" data-ply="' + move.ply + '"><td>' +
+      datePretty(game?.date) + '<small class="table-subline">' + esc(game?.opponent || 'Unknown opponent') +
+      '</small></td><td>' + move.moveNumber + (move.color === 'w' ? '.' : '…') +
+      '</td><td><span class="classification ' + classTone(move.classification) + '">' + move.classification +
+      '</span></td><td><b>' + esc(move.san) + '</b><small class="table-subline">Best: ' + esc(move.bestSan || 'not recorded') +
+      '</small></td><td>' + esc(move.phase || '—') + '</td><td>' +
+      (tags.length ? esc([...new Set(tags)].join(', ')) : '<span class="muted-small">No specific motif detected</span>') +
+      '</td><td><strong class="cp-value">' + fmt(move.cpl) + '</strong></td></tr>';
+  }).join('');
+
+  const topExamples = errors.slice(0, 12).map(move => {
+    const game = state.games[move.gameIndex];
+    return '<tr class="clickable-row" data-game="' + move.gameIndex + '" data-ply="' + move.ply + '"><td>' +
+      esc(game?.opponent || '—') + '</td><td>' + move.moveNumber + (move.color === 'w' ? '.' : '…') +
+      '</td><td>' + move.classification + '</td><td>' + esc(move.san) + '</td><td>' +
+      esc(move.bestSan || '—') + '</td><td>' + fmt(move.cpl) + '</td></tr>';
+  }).join('');
+
+  return '<div class="page-head"><div><div class="eyebrow">RECURRING ERROR PATTERNS</div><h1>Blunder DNA<span class="accent-period">.</span></h1><p class="subhead">Detailed engine findings across ' +
+    a.games + ' analysed games. ' + (state.games.length - a.games) + ' games still need scanning.</p></div><div class="head-actions"><button class="outline-button" data-action="analyze-all">↻ Continue scan</button></div></div>' +
+    '<div class="error-severity-grid">' + severityCards + '<div class="error-coverage-card"><div class="eyebrow">ENGINE COVERAGE</div><strong>' +
+    a.games + '<small> / ' + state.games.length + '</small></strong><p>' + fmt(errors.length) +
+    ' classified error moves across ' + fmt(a.moves) + ' scored moves.</p><span>Click a severity card to open its move-by-move evidence.</span></div></div>' +
+    '<section class="panel dna-pattern-panel"><div class="panel-head"><div><div class="eyebrow">TACTICAL SIGNATURES</div><h2>What your errors look like</h2></div><span class="panel-note">' +
+    patterns.length + ' signal categories · sampled positions</span></div><div class="pattern-grid">' + patternCards +
+    '</div><p class="footnote">Pattern scanning samples up to 75 high-loss positions from each severity band to keep the browser responsive. Fork, capture, check and promotion signals compare legal moves; pin and skewer signals are geometry-based candidates; exposed-piece signals are heuristics, not proof of a forced material loss.</p></section>' +
+    '<div class="dashboard-grid"><section class="panel"><div class="panel-head"><div><div class="eyebrow">ERRORS BY GAME PHASE</div><h2>When they happen</h2></div><span class="panel-note">All saved error moves</span></div>' +
+    barList(byPhase) + '<p class="tiny-note">Phase uses the app’s practical opening, middlegame and endgame heuristic.</p></section><section class="panel"><div class="panel-head"><div><div class="eyebrow">ERROR MOVE TYPE</div><h2>What kind of move was played</h2></div><span class="panel-note">All saved error moves</span></div>' +
+    barList(types) + '<p class="tiny-note">Move type describes the played move (quiet, capture or check); it is not a diagnosis of the underlying cause.</p></section></div>' +
+    '<section class="panel error-log-panel"><div class="panel-head"><div><div class="eyebrow">MOVE-BY-MOVE EVIDENCE</div><h2>Your error log</h2></div><span class="panel-note">Click any row to open the exact position</span></div><div class="error-filter-row">' +
+    filterButtons + '</div><div class="table-scroll"><table class="data-table"><thead><tr><th>GAME</th><th>MOVE</th><th>SEVERITY</th><th>PLAYED / BEST</th><th>PHASE</th><th>DETECTED SIGNAL</th><th>CP LOSS</th></tr></thead><tbody>' +
+    (errorRows || '<tr><td colspan="7">No errors in this category yet.</td></tr>') + '</tbody></table></div><div class="table-pagination">Showing ' +
+    Math.min(50, visibleErrors.length) + ' of ' + visibleErrors.length + ' matching moves, sorted by centipawn loss. The figures above include all saved classifications.</div></section>' +
+    '<section class="panel"><div class="panel-head"><div><div class="eyebrow">HIGHEST-COST DECISIONS</div><h2>Moves worth reviewing first</h2></div><span class="panel-note">Largest recorded evaluation drops</span></div><div class="table-scroll"><table class="data-table"><thead><tr><th>OPPONENT</th><th>MOVE</th><th>SEVERITY</th><th>PLAYED</th><th>ENGINE PREFERRED</th><th>CP LOSS</th></tr></thead><tbody>' +
+    (topExamples || '<tr><td colspan="6">No large engine swings found in the saved scan.</td></tr>') + '</tbody></table></div></section>' +
+    '<div class="footnote">Severity thresholds are this project’s working bands, not universal chess standards: inaccuracy 80–150 cp, mistake 150–300 cp, blunder over 300 cp. Engine loss tells us how much the position changed; a detected motif suggests a possible cause. A missing motif does not make the move harmless.</div>';
 }
 function barList(obj) {
   const entries=Object.entries(obj), max=Math.max(1,...entries.map(([,v])=>v));
@@ -363,7 +450,8 @@ function renderProgress() {
 }
 
 function bindViewEvents() {
-  $$('[data-view]').forEach(el=>el.addEventListener('click',()=>{state.view=el.dataset.view;render();}));
+  $('[data-view]').forEach(el=>el.addEventListener('click',()=>{state.view=el.dataset.view;render();}));
+  $('[data-error-filter]').forEach(el=>el.addEventListener('click',()=>{state.blunderFilter=el.dataset.errorFilter;render();}));
   $$('[data-action]').forEach(el=>el.addEventListener('click',()=>handleAction(el.dataset.action)));
   $$('[data-game]').forEach(el=>el.addEventListener('click',()=>{state.selectedGame=Number(el.dataset.game);state.ply=Number(el.dataset.ply||0);state.view='review';state.reviewExplore=false;state.exploreFen=null;render();}));
   $$('[data-ply]').forEach(el=>el.addEventListener('click',()=>{state.ply=Number(el.dataset.ply);state.reviewExplore=false;state.exploreFen=null;render();}));
