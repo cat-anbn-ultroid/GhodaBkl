@@ -251,7 +251,7 @@ function renderErrorDetail() {
   for (const record of state.analyses.values()) {
     const gi=indexById.get(record.gameId);
     if (gi===undefined) continue;
-    for (const m of record.moves||[]) if(m.classification===kind) all.push({...m,gameId:record.gameId,gameIndex:gi});
+    for (const m of record.moves||[]) if(m.color===(state.games[gi].playerColor==='white'?'w':'b') && m.classification===kind) all.push({...m,gameId:record.gameId,gameIndex:gi});
   }
   all.sort((a,b)=>Number(b.cpl||0)-Number(a.cpl||0));
   const n=all.length, avg=n?Math.round(all.reduce((v,m)=>v+Number(m.cpl||0),0)/n):0;
@@ -368,6 +368,7 @@ function renderBlunders() {
     const index = gameIndex.get(analysis.gameId);
     if (index === undefined) continue;
     for (const move of analysis.moves || []) {
+      if (move.color !== (state.games[index].playerColor === 'white' ? 'w' : 'b')) continue;
       if (!['Blunder', 'Mistake', 'Inaccuracy'].includes(move.classification)) continue;
       errors.push({ ...move, gameId: analysis.gameId, gameIndex: index });
       if (byPhase[move.phase] !== undefined) byPhase[move.phase]++;
@@ -407,7 +408,7 @@ function renderBlunders() {
     '<div class="dna-plan"><div><div class="eyebrow">YOUR TRAINING TARGET</div><h3>600 → 1500 rapid</h3><p>One focused hour daily. Use your own reviewed positions as the syllabus; rating is a long-term outcome, not a promised timeline.</p></div><div class="dna-time"><span><b>25 min</b> Game review</span><span><b>20 min</b> Tactics & calculation</span><span><b>10 min</b> One focused lesson</span><span><b>5 min</b> Recall yesterday’s errors</span></div></div>' +
     '<p class="footnote">Diagnosis is descriptive and evidence-linked. Phase and move-type concentrations identify where errors cluster, not why they happened. Immediate-capture signals are based on the engine’s best reply after your move.</p></section>';
 
-  const errorCounts = { Blunder: a.blunders, Mistake: a.mistakes, Inaccuracy: a.inaccuracies };
+  const errorCounts = dna.bySeverity;
   const definitions = {
     Blunder: { range: 'Over 300 cp lost', explain: 'A major evaluation swing. Open the position to see the best move and the continuation that was missed.', tone: 'red' },
     Mistake: { range: '150–300 cp lost', explain: 'A significant loss of evaluation. Check whether the move missed a tactic, allowed a threat or weakened a piece.', tone: 'orange' },
