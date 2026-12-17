@@ -140,6 +140,7 @@ export function extractBlunderPatterns(analyses, games) {
     const game = gameById.get(analysis.gameId);
     if (!game) continue;
     for (const move of analysis.moves || []) {
+      if (move.color !== (game.playerColor === 'white' ? 'w' : 'b')) continue;
       if (!move.beforeFen || !move.bestMove || !candidates[move.classification]) continue;
       candidates[move.classification].push({ move, game });
     }
