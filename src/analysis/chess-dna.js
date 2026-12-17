@@ -55,6 +55,7 @@ export function buildChessDNA(analyses, games) {
     const moves = record.moves || [];
     for (let i = 0; i < moves.length; i++) {
       const move = moves[i];
+      if (move.color !== (game.playerColor === 'white' ? 'w' : 'b')) continue;
       allMoves.push(move);
       if (!SEVERITY.includes(move.classification)) continue;
       const item = { ...move, gameId: game.id };
